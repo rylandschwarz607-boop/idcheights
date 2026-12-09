@@ -1,0 +1,277 @@
+
+const PAGE = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebSpace Proxy</title>
+<style>
+:root {
+ --bg:#101522;--panel:#1b2435;--panel2:#29354a;
+ --text:#f4f6ff;--muted:#aab5ca;--accent:#8878ff;
+ --border:#35435c;
+}
+body.light {
+ --bg:#edf0f8;--panel:#fff;--panel2:#e5e9f2;
+ --text:#20283a;--muted:#69758b;--accent:#6655dd;
+ --border:#d6dceb;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+font:14px Arial;min-height:100vh}
+header{background:var(--panel);padding:16px 20px;
+display:flex;justify-content:space-between;align-items:center}
+.logo{font-size:22px;font-weight:bold;color:var(--accent)}
+button{background:var(--panel2);color:var(--text);
+border:1px solid var(--border);padding:10px 13px;
+border-radius:9px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+.tabs{display:flex;gap:7px;padding:9px;background:var(--panel);
+overflow:auto}
+.tab.active{border-color:var(--accent)}
+.toolbar{display:flex;gap:7px;padding:10px;
+background:var(--panel);flex-wrap:wrap}
+input{background:var(--bg);color:var(--text);
+border:1px solid var(--border);padding:12px;
+border-radius:9px;min-width:0}
+#address{flex:1;min-width:180px}
+main{padding:20px}
+.home{text-align:center;max-width:850px;margin:9vh auto}
+.home h1{font-size:43px;margin-bottom:8px}
+.muted{color:var(--muted)}
+.search{display:flex;gap:8px;margin:25px auto;max-width:650px}
+.search input{flex:1}
+.shortcuts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#viewer{width:100%;height:calc(100vh - 175px);
+border:1px solid var(--border);border-radius:10px;
+background:white}
+.hidden{display:none}
+footer{padding:12px;color:var(--muted);background:var(--panel)}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo">◈ WebSpace Proxy</div>
+ <button onclick="theme()">Change theme</button>
+</header>
+<div class="tabs" id="tabs"></div>
+<div class="toolbar">
+ <button onclick="back()">←</button>
+ <button onclick="forward()">→</button>
+ <button onclick="reload()">↻</button>
+ <button onclick="home()">⌂</button>
+ <input id="address" placeholder="Enter an approved website or search term"
+ onkeydown="if(event.key==='Enter')go(this.value)">
+ <button onclick="go(document.getElementById('address').value)">Go</button>
+ <button onclick="bookmark()">☆</button>
+ <button onclick="newTab()">＋</button>
+</div>
+<main>
+ <section id="homepage" class="home">
+  <h1>WebSpace</h1>
+  <p class="muted">Your web workspace</p>
+  <div class="search">
+   <input id="search" placeholder="Search or enter a website">
+   <button onclick="go(document.getElementById('search').value)">Search</button>
+  </div>
+  <div class="shortcuts">
+   <button onclick="go('https://wikipedia.org')">Wikipedia</button>
+   <button onclick="go('https://example.com')">Example</button>
+   <button onclick="go('https://www.google.com')">Google</button>
+  </div>
+  <p class="muted" style="margin-top:35px">
+   Websites must be approved in the Worker allowlist.
+  </p>
+  <div id="saved"></div>
+ </section>
+ <iframe id="viewer" class="hidden"
+ title="Approved website viewer"></iframe>
+</main>
+<footer id="status">Ready</footer>
+<script>
+let tabs=[];
+let active=0;
+let bookmarks=JSON.parse(localStorage.getItem('wsBookmarks')||'[]');
+let historyList=JSON.parse(localStorage.getItem('wsHistory')||'[]');
+
+function persist(){
+ localStorage.setItem('wsBookmarks',JSON.stringify(bookmarks));
+ localStorage.setItem('wsHistory',JSON.stringify(historyList));
+}
+function current(){return tabs[active]}
+function newTab(){
+ tabs.push({url:'',history:[],index:-1,title:'New tab'});
+ active=tabs.length-1;render();
+}
+function selectTab(i){active=i;render()}
+function closeTab(i){
+ if(tabs.length===1){tabs[0]={url:'',history:[],index:-1,title:'New tab'};}
+ else{tabs.splice(i,1);if(active>=tabs.length)active=tabs.length-1;}
+ render();
+}
+function render(){
+ document.getElementById('tabs').innerHTML=tabs.map((t,i)=>
+ '<button class="tab '+(i===active?'active':'')+'" onclick="selectTab('+i+')">'+
+ escape(t.title)+' <span onclick="event.stopPropagation();closeTab('+i+')">×</span></button>'
+ ).join('');
+ document.getElementById('address').value=current().url;
+ if(current().url)load(current().url);else showHome();
+}
+function escape(s){
+ return String(s).replace(/[&<>"']/g,c=>({
+ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+ }[c]));
+}
+function normalize(s){
+ s=s.trim();
+ if(!s)return '';
+ if(/^https?:\\/\\//i.test(s))return s;
+ if(s.includes('.')&&!s.includes(' '))return 'https://'+s;
+ return 'https://www.google.com/search?q='+encodeURIComponent(s);
+}
+function go(value){
+ const url=normalize(value);if(!url)return;
+ try{new URL(url)}catch(e){status('Invalid URL');return}
+ const t=current();
+ t.history=t.history.slice(0,t.index+1);
+ t.history.push(url);t.index++;t.url=url;
+ t.title=new URL(url).hostname;
+ historyList.unshift(url);historyList=historyList.slice(0,50);
+ persist();render();
+}
+function load(url){
+ document.getElementById('homepage').classList.add('hidden');
+ const frame=document.getElementById('viewer');
+ frame.classList.remove('hidden');
+ frame.src='/proxy?url='+encodeURIComponent(url);
+ status('Loading '+url);
+ frame.onerror=()=>status('The website could not be displayed.');
+}
+function showHome(){
+ document.getElementById('homepage').classList.remove('hidden');
+ document.getElementById('viewer').classList.add('hidden');
+ document.getElementById('viewer').src='about:blank';
+ document.getElementById('saved').innerHTML=
+ '<h3>Bookmarks</h3>'+bookmarks.map((u,i)=>
+ '<p><button onclick="go('+JSON.stringify(u)+')">'+escape(u)+'</button> '+
+ '<button onclick="removeBookmark('+i+')">Remove</button></p>').join('');
+ status('Ready');
+}
+function home(){current().url='';current().title='New tab';render()}
+function back(){
+ const t=current();if(t.index>0){t.index--;t.url=t.history[t.index];render();}
+}
+function forward(){
+ const t=current();if(t.index<t.history.length-1){t.index++;t.url=t.history[t.index];render();}
+}
+function reload(){if(current().url)load(current().url)}
+function bookmark(){
+ if(!current().url)return;
+ if(!bookmarks.includes(current().url))bookmarks.push(current().url);
+ persist();showHome();status('Bookmark saved');
+}
+function removeBookmark(i){bookmarks.splice(i,1);persist();showHome()}
+function theme(){
+ document.body.classList.toggle('light');
+ localStorage.setItem('wsTheme',document.body.classList.contains('light')?'light':'dark');
+}
+function status(s){document.getElementById('status').textContent=s}
+if(localStorage.getItem('wsTheme')==='light')document.body.classList.add('light');
+newTab();
+</script>
+</body>
+</html>`;
+
+function allowedHost(host, env) {
+ const allowed = (env.ALLOWED_HOSTS || "")
+  .split(",").map(x => x.trim().toLowerCase()).filter(Boolean);
+ return allowed.includes(host.toLowerCase());
+}
+
+function validTarget(value, env) {
+ let u;
+ try { u = new URL(value); } catch { return null; }
+
+ if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+ if (u.username || u.password) return null;
+ if (u.port && u.port !== "443" && u.port !== "80") return null;
+
+ const host = u.hostname.toLowerCase();
+ if (host === "localhost" || host.endsWith(".localhost") ||
+     host.endsWith(".local") || host.endsWith(".internal") ||
+     /^[0-9.]+$/.test(host) || host.includes(":")) return null;
+
+ if (!allowedHost(host, env)) return null;
+ return u;
+}
+
+export default {
+ async fetch(request, env) {
+  const incoming = new URL(request.url);
+
+  if (incoming.pathname === "/") {
+   return new Response(PAGE, {
+    headers: {"Content-Type":"text/html;charset=UTF-8"}
+   });
+  }
+
+  if (incoming.pathname !== "/proxy") {
+   return new Response("Not found", {status:404});
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+   return new Response("Only GET and HEAD are supported.", {status:405});
+  }
+
+  const target = validTarget(incoming.searchParams.get("url") || "", env);
+  if (!target) {
+   return new Response(
+    "This website is not approved for this project. Ask the project administrator to add its hostname to ALLOWED_HOSTS.",
+    {status:403,headers:{"Content-Type":"text/plain;charset=UTF-8"}}
+   );
+  }
+
+  try {
+   const upstream = await fetch(target.toString(), {
+    method:request.method,
+    headers:{
+     "User-Agent":"WebSpace-Approved-Proxy/4.0",
+     "Accept":request.headers.get("Accept") || "*/*"
+    },
+    redirect:"manual"
+   });
+
+   if ([301,302,303,307,308].includes(upstream.status)) {
+    const location = upstream.headers.get("Location");
+    if (!location) return new Response("Redirect without a location.",{status:502});
+    const next = new URL(location,target);
+    if (!validTarget(next.toString(),env)) {
+     return new Response("Redirect destination is not approved.",{status:403});
+    }
+    return Response.redirect(
+     incoming.origin+"/proxy?url="+encodeURIComponent(next.toString()),302
+    );
+   }
+
+   const headers = new Headers();
+   const type = upstream.headers.get("Content-Type") || "application/octet-stream";
+   headers.set("Content-Type",type);
+   headers.set("X-Content-Type-Options","nosniff");
+   headers.set("Cache-Control","no-store");
+
+   if (type.includes("text/html")) {
+    headers.set("Content-Security-Policy",
+     "frame-ancestors 'self'; upgrade-insecure-requests");
+    return new Response(upstream.body,{
+     status:upstream.status,headers
+    });
+   }
+
+   return new Response(upstream.body,{
+    status:upstream.status,headers
+   });
+  } catch (error) {
+   return new Response("Proxy error: "+error.message,{status:502});
+  }
+ }
+};
